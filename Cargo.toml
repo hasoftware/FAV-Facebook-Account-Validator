@@ -1,0 +1,40 @@
+[package]
+name = "iav-instagram-account-validate"
+version = "1.0.0"
+edition = "2021"
+description = "Instagram Account Validator - Check live/die IG accounts"
+
+[dependencies]
+# GUI
+eframe = "0.31"
+
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json", "cookies", "socks"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+# Utilities
+regex = "1"
+rand = "0.8"
+chrono = "0.4"
+
+# Error handling
+thiserror = "2"
+anyhow = "1"
+
+# File dialog
+rfd = "0.15"
+
+# Image loading (for app icon)
+image = "0.25"
+
+# Open URLs in browser
+open = "5"
+
+
