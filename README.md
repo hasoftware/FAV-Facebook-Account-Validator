@@ -1,24 +1,24 @@
-# IAV - Instagram Account Validator
+# FAV - Facebook Account Validator
 
-**A high-performance tool for bulk Instagram account status verification, built with Rust.**
+**A high-performance tool for bulk Facebook account status verification, built with Rust.**
 
 ---
 
 ## About
 
-IAV (Instagram Account Validator) is a desktop application that checks the status of Instagram accounts in bulk. It classifies each account as:
+FAV (Facebook Account Validator) is a desktop application that checks the status of Facebook accounts in bulk. It classifies each account as:
 
 - **Live** - Account is active and functioning normally
-- **Die** - Account is locked, checkpointed, disabled, or does not exist
+- **Die** - Account is locked, disabled, or does not exist
 - **Unknown** - Status could not be determined
 
 ## Features
 
 ### Account Checking
 - Multi-threaded processing (up to 1,000 concurrent workers)
-- Two API modes: Web GraphQL and Android API
+- Facebook Graph API for account verification
 - Automatic retry on network/proxy errors
-- Two data format options: `user|pass|...` (pipe) and `user:pass|...` (colon)
+- Two data format options: `UID|PASS|...` (pipe) and `UID:PASS|...` (colon)
 
 ### Proxy Support
 - HTTP, HTTPS, and SOCKS5 proxies
@@ -36,10 +36,10 @@ IAV (Instagram Account Validator) is a desktop application that checks the statu
 ### Output
 - Automatic result folder creation (timestamped)
 - Categorized output files:
-  - `IGLive.txt` - Live accounts
-  - `IGDie.txt` - Dead accounts
-  - `Unknown_IGStatus.txt` - Undetermined status
-  - `InvalidIGData.txt` - Invalid input data
+  - `FBLive.txt` - Live accounts
+  - `FBDie.txt` - Dead accounts
+  - `Unknown_FBStatus.txt` - Undetermined status
+  - `InvalidFBData.txt` - Invalid input data
   - `RemainData.txt` - Unchecked data (if stopped early)
 
 ## System Requirements
@@ -54,17 +54,17 @@ IAV (Instagram Account Validator) is a desktop application that checks the statu
 ## Installation
 
 ### Option 1: Pre-built binary
-Download `iav-instagram-account-validate.exe` from the `target/release/` directory and run it directly. No installation required.
+Download `fav-facebook-account-validate.exe` from the `target/release/` directory and run it directly. No installation required.
 
 ### Option 2: Build from source
 
 ```bash
 git clone <repo-url>
-cd IAV-Instagram-Account-Validate
+cd FAV-Facebook-Account-Validator
 cargo build --release
 ```
 
-The binary will be at `target/release/iav-instagram-account-validate.exe`.
+The binary will be at `target/release/fav-facebook-account-validate.exe`.
 
 **Build requirements:**
 - Rust 1.75 or later
@@ -76,20 +76,19 @@ The binary will be at `target/release/iav-instagram-account-validate.exe`.
 Create a `.txt` file with one account per line:
 
 ```
-# Pipe format (user|pass|...)
-user1|pass1|ds_user_id=12345;sessionid=xxx;...
-user2|pass2|ds_user_id=67890;sessionid=yyy;...
+# Pipe format (UID|PASS|...)
+100050919796127|pass1|cookie_data...
+100050919796128|pass2|cookie_data...
 
-# Colon format (user:pass|...)
-user1:pass1|ds_user_id=12345;sessionid=xxx;...
-user2:pass2|ds_user_id=67890;sessionid=yyy;...
+# Colon format (UID:PASS|...)
+100050919796127:pass1|cookie_data...
+100050919796128:pass2|cookie_data...
 ```
 
 ### Step 2: Configure
-1. Select your data format (`user|pass|...` or `user:pass|...`)
+1. Select your data format (`UID|PASS|...` or `UID:PASS|...`)
 2. Set the number of threads (default: 10)
-3. Choose API version (Web GraphQL or Android)
-4. (Optional) Import a proxy list
+3. (Optional) Import a proxy list
 
 ### Step 3: Run
 1. Click **DATA** to import your account file
@@ -110,13 +109,12 @@ src/
   utils.rs             Utility functions
   api/
     mod.rs             API module exports
-    traits.rs          IgAccountQueryApi trait definition
-    web_api.rs         Instagram Web GraphQL API
-    android_api.rs     Instagram Android API
+    traits.rs          FbAccountQueryApi trait definition
+    fb_api.rs          Facebook Graph API
   http/
     mod.rs             HTTP module exports
     client.rs          reqwest client builder (proxy support)
-    user_agent.rs      User-Agent strings and request headers
+    user_agent.rs      User-Agent strings
   models/
     mod.rs             Model exports
     result.rs          API result types
@@ -135,7 +133,6 @@ Settings are stored in `config/config.toml` (same directory as the executable):
 
 ```toml
 threads = 10
-api_version = "web"
 timeout_secs = 30
 theme = "dark"
 language = "vi"
@@ -145,7 +142,6 @@ data_format = "pipe"
 | Parameter | Values | Description |
 |---|---|---|
 | `threads` | 1 - 1000 | Number of concurrent workers |
-| `api_version` | `web` / `android` | Instagram API version |
 | `timeout_secs` | 1 - 300 | Request timeout in seconds |
 | `theme` | `dark` / `light` | UI theme |
 | `language` | `vi` / `en` / `ru` / `zh` | Interface language |
