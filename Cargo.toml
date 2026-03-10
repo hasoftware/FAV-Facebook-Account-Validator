@@ -1,8 +1,8 @@
 [package]
-name = "iav-instagram-account-validate"
+name = "fav-facebook-account-validate"
 version = "1.0.0"
 edition = "2021"
-description = "Instagram Account Validator - Check live/die IG accounts"
+description = "Facebook Account Validator - Check live/die FB accounts"
 
 [dependencies]
 # GUI
@@ -37,4 +37,8 @@ image = "0.25"
 # Open URLs in browser
 open = "5"
 
-
+[build-dependencies]
+# Windows resource embedding (exe icon)
+winresource = "0.1"
+# Image processing (favicon → ICO conversion in build.rs)
+image = "0.25"
