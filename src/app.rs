@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use eframe::egui;
 
-use crate::api::ApiVersion;
 use crate::config::AppConfig;
 use crate::i18n::{self, Language};
 use crate::theme::{self, ThemeColors, ThemeMode};
@@ -14,12 +13,13 @@ use crate::worker::{self, WorkerSharedState};
 // ═══════════════════════════════════════════════════
 //  APP STATE
 // ═══════════════════════════════════════════════════
-pub struct IavApp {
+pub struct FavApp {
     state: Arc<WorkerSharedState>,
     config: AppConfig,
     runtime: tokio::runtime::Runtime,
     start_time: Option<Instant>,
-    api_index: usize,
+    elapsed_frozen: Option<u64>,  // frozen elapsed seconds when process finishes
+    was_running: bool,            // track running→stopped transition
     proxy_count: usize,
     account_count: usize,
     // Theme & i18n
@@ -33,25 +33,25 @@ pub struct IavApp {
     format_index: usize,
 }
 
-impl IavApp {
+impl FavApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // ── Load custom fonts ──
         // Inter = primary (beautiful modern UI font for Latin/Cyrillic/Vietnamese)
-        // Noto Sans SC = fallback for Chinese (CJK)
+        // ZCOOL QingKe HuangYou = fallback for Chinese (CJK)
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.insert(
             "Inter".to_owned(),
             std::sync::Arc::new(egui::FontData::from_static(include_bytes!("fonts/Inter.ttf"))),
         );
         fonts.font_data.insert(
-            "NotoSansSC".to_owned(),
-            std::sync::Arc::new(egui::FontData::from_static(include_bytes!("fonts/NotoSansSC.ttf"))),
+            "ZCOOLQingKeHuangYou".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_static(include_bytes!("fonts/ZCOOLQingKeHuangYou-Regular.ttf"))),
         );
-        // Inter first, Noto Sans SC as CJK fallback
-        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "NotoSansSC".to_owned());
+        // Inter first, ZCOOL as CJK fallback
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "ZCOOLQingKeHuangYou".to_owned());
         fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "Inter".to_owned());
         fonts.families.entry(egui::FontFamily::Monospace).or_default().push("Inter".to_owned());
-        fonts.families.entry(egui::FontFamily::Monospace).or_default().push("NotoSansSC".to_owned());
+        fonts.families.entry(egui::FontFamily::Monospace).or_default().push("ZCOOLQingKeHuangYou".to_owned());
         cc.egui_ctx.set_fonts(fonts);
 
         let config = AppConfig::load();
@@ -82,10 +82,6 @@ impl IavApp {
             }
         };
 
-        let api_index = match config.get_api_version() {
-            ApiVersion::Web => 0,
-            ApiVersion::Android => 1,
-        };
         let state = Arc::new(WorkerSharedState::new());
         let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
 
@@ -101,7 +97,8 @@ impl IavApp {
 
         Self {
             state, config: config.clone(), runtime: rt, start_time: None,
-            api_index, proxy_count, account_count: 0,
+            elapsed_frozen: None, was_running: false,
+            proxy_count, account_count: 0,
             theme_mode, colors, lang, show_lang_popup: false,
             icon_texture,
             format_index: if config.data_format == "colon" { 1 } else { 0 },
@@ -124,7 +121,7 @@ impl IavApp {
     }
 
     fn import_data(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().set_title("Import IG Data").add_filter("Text", &["txt"]).pick_file() {
+        if let Some(path) = rfd::FileDialog::new().set_title("Import FB Data").add_filter("Text", &["txt"]).pick_file() {
             if let Ok(content) = std::fs::read_to_string(&path) {
                 let mut unique = Vec::new();
                 let mut seen = std::collections::HashSet::new();
@@ -158,11 +155,12 @@ impl IavApp {
     fn start_check(&mut self) {
         let s = Arc::clone(&self.state);
         let n = self.config.threads;
-        let api = if self.api_index == 0 { ApiVersion::Web } else { ApiVersion::Android };
         let t = self.config.timeout_secs;
         let fmt = self.config.data_format.clone();
         self.start_time = Some(Instant::now());
-        self.runtime.spawn(async move { worker::start_checking(s, n, api, t, fmt).await; });
+        self.elapsed_frozen = None;  // reset frozen time for new run
+        self.was_running = true;
+        self.runtime.spawn(async move { worker::start_checking(s, n, t, fmt).await; });
     }
 
     fn stop_check(&self) { self.state.cancel_requested.store(true, Ordering::Relaxed); }
@@ -178,6 +176,11 @@ impl IavApp {
     }
 
     fn elapsed_str(&self) -> String {
+        // If frozen (process finished), show frozen time
+        if let Some(frozen) = self.elapsed_frozen {
+            return format!("{:02}:{:02}:{:02}", frozen / 3600, (frozen % 3600) / 60, frozen % 60);
+        }
+        // Otherwise show live elapsed (only while running)
         match self.start_time {
             Some(t) => {
                 let s = t.elapsed().as_secs();
@@ -285,12 +288,95 @@ fn paint_vn_flag(ui: &mut egui::Ui) {
     }
 }
 
-fn lang_flag_label(lang: Language) -> (&'static str, egui::Color32, egui::Color32) {
+fn lang_label(lang: Language) -> &'static str {
     match lang {
-        Language::Vi => ("VN", egui::Color32::from_rgb(255, 218, 68), egui::Color32::from_rgb(218, 37, 29)),
-        Language::En => ("EN", egui::Color32::WHITE, egui::Color32::from_rgb(0, 82, 165)),
-        Language::Ru => ("RU", egui::Color32::WHITE, egui::Color32::from_rgb(213, 43, 30)),
-        Language::Zh => ("CN", egui::Color32::from_rgb(255, 222, 0), egui::Color32::from_rgb(222, 41, 16)),
+        Language::Vi => "VN",
+        Language::En => "EN",
+        Language::Ru => "RU",
+        Language::Zh => "CN",
+    }
+}
+
+/// Draw a mini flag icon for the given language at the specified rect.
+fn draw_mini_flag(painter: &egui::Painter, rect: egui::Rect, lang: Language) {
+    let r = rect;
+    match lang {
+        Language::Vi => {
+            // Vietnam: Red background, yellow star
+            painter.rect_filled(r, 2.0, egui::Color32::from_rgb(218, 37, 29));
+            let cx = r.center().x;
+            let cy = r.center().y;
+            let sr = r.height() * 0.28;
+            // Draw 5-point star using triangles
+            let star_pts: Vec<egui::Pos2> = (0..5).map(|i| {
+                let angle = std::f32::consts::FRAC_PI_2 * -1.0 + (i as f32) * std::f32::consts::PI * 2.0 / 5.0;
+                egui::pos2(cx + sr * angle.cos(), cy + sr * angle.sin())
+            }).collect();
+            // Fill star as a polygon
+            painter.add(egui::Shape::convex_polygon(
+                star_pts, egui::Color32::from_rgb(255, 218, 0), egui::Stroke::NONE,
+            ));
+        }
+        Language::En => {
+            // UK: Blue background with red + white cross
+            painter.rect_filled(r, 2.0, egui::Color32::from_rgb(0, 36, 125));
+            let w = r.width();
+            let h = r.height();
+            // White cross
+            let cw = w * 0.22;
+            let ch = h * 0.22;
+            painter.rect_filled(
+                egui::Rect::from_center_size(r.center(), egui::vec2(w, ch)),
+                0.0, egui::Color32::WHITE,
+            );
+            painter.rect_filled(
+                egui::Rect::from_center_size(r.center(), egui::vec2(cw, h)),
+                0.0, egui::Color32::WHITE,
+            );
+            // Red cross (thinner)
+            let rcw = w * 0.12;
+            let rch = h * 0.12;
+            painter.rect_filled(
+                egui::Rect::from_center_size(r.center(), egui::vec2(w, rch)),
+                0.0, egui::Color32::from_rgb(207, 20, 43),
+            );
+            painter.rect_filled(
+                egui::Rect::from_center_size(r.center(), egui::vec2(rcw, h)),
+                0.0, egui::Color32::from_rgb(207, 20, 43),
+            );
+        }
+        Language::Ru => {
+            // Russia: Three horizontal stripes (white, blue, red)
+            let h3 = r.height() / 3.0;
+            painter.rect_filled(
+                egui::Rect::from_min_size(r.min, egui::vec2(r.width(), h3)),
+                egui::CornerRadius::same(0),
+                egui::Color32::WHITE,
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(r.min.x, r.min.y + h3), egui::vec2(r.width(), h3)),
+                0.0, egui::Color32::from_rgb(0, 57, 166),
+            );
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(r.min.x, r.min.y + h3 * 2.0), egui::vec2(r.width(), h3)),
+                egui::CornerRadius::same(0),
+                egui::Color32::from_rgb(213, 43, 30),
+            );
+        }
+        Language::Zh => {
+            // China: Red background, yellow star
+            painter.rect_filled(r, 2.0, egui::Color32::from_rgb(222, 41, 16));
+            let cx = r.left() + r.width() * 0.3;
+            let cy = r.top() + r.height() * 0.35;
+            let sr = r.height() * 0.28;
+            let star_pts: Vec<egui::Pos2> = (0..5).map(|i| {
+                let angle = std::f32::consts::FRAC_PI_2 * -1.0 + (i as f32) * std::f32::consts::PI * 2.0 / 5.0;
+                egui::pos2(cx + sr * angle.cos(), cy + sr * angle.sin())
+            }).collect();
+            painter.add(egui::Shape::convex_polygon(
+                star_pts, egui::Color32::from_rgb(255, 222, 0), egui::Stroke::NONE,
+            ));
+        }
     }
 }
 
@@ -348,9 +434,18 @@ fn win_btn(ui: &mut egui::Ui, kind: &str, hover_bg: egui::Color32, text_color: e
 // ═══════════════════════════════════════════════════
 //  MAIN UI RENDER
 // ═══════════════════════════════════════════════════
-impl eframe::App for IavApp {
+impl eframe::App for FavApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let running = self.state.is_running.load(Ordering::Relaxed);
+
+        // Detect running → stopped transition: freeze elapsed time
+        if self.was_running && !running {
+            if let Some(st) = self.start_time {
+                self.elapsed_frozen = Some(st.elapsed().as_secs());
+            }
+            self.was_running = false;
+        }
+
         let live = self.state.live_count.load(Ordering::Relaxed);
         let die = self.state.die_count.load(Ordering::Relaxed);
         let retries = self.state.retry_count.load(Ordering::Relaxed);
@@ -410,7 +505,7 @@ impl eframe::App for IavApp {
 
                         // ── Window Title ──
                         ui.label(
-                            egui::RichText::new("IAV - Instagram Account Validator")
+                            egui::RichText::new("FAV - Facebook Account Validator")
                                 .size(12.0)
                                 .color(c.text_primary),
                         );
@@ -466,15 +561,24 @@ impl eframe::App for IavApp {
                             ui.add_space(8.0);
 
                             // ── Language dropdown ──
-                            let (flag_text, flag_fg, flag_bg) = lang_flag_label(self.lang);
+                            let lang_text = lang_label(self.lang);
                             let lang_btn = ui.add(
                                 egui::Button::new(
-                                    egui::RichText::new(format!("{} ▼", flag_text)).size(10.0).color(flag_fg).strong()
+                                    egui::RichText::new(format!("      {} ▼", lang_text)).size(10.0).color(c.text_primary).strong()
                                 )
-                                .fill(flag_bg)
+                                .fill(c.bg_elevated)
                                 .corner_radius(egui::CornerRadius::same(4))
-                                .min_size(egui::vec2(48.0, 20.0))
+                                .min_size(egui::vec2(64.0, 22.0))
                             );
+                            // Draw flag icon on the button
+                            {
+                                let br = lang_btn.rect;
+                                let flag_rect = egui::Rect::from_min_size(
+                                    egui::pos2(br.left() + 6.0, br.center().y - 5.5),
+                                    egui::vec2(16.0, 11.0),
+                                );
+                                draw_mini_flag(ui.painter(), flag_rect, self.lang);
+                            }
                             if lang_btn.clicked() {
                                 self.show_lang_popup = !self.show_lang_popup;
                             }
@@ -491,16 +595,27 @@ impl eframe::App for IavApp {
                                             .inner_margin(egui::Margin::same(4))
                                             .show(ui, |ui| {
                                                 for l in Language::ALL {
-                                                    let (lt, lf, lb) = lang_flag_label(l);
+                                                    let lt = lang_label(l);
                                                     let selected = l == self.lang;
-                                                    if ui.add(
+                                                    let btn = ui.add(
                                                         egui::Button::new(
-                                                            egui::RichText::new(lt).size(10.0).color(lf).strong()
+                                                            egui::RichText::new(format!("      {}", lt)).size(10.0)
+                                                                .color(if selected { egui::Color32::WHITE } else { c.text_primary }).strong()
                                                         )
-                                                        .fill(if selected { lb } else { c.bg_elevated })
+                                                        .fill(if selected { c.border_accent } else { c.bg_elevated })
                                                         .corner_radius(egui::CornerRadius::same(4))
-                                                        .min_size(egui::vec2(44.0, 20.0))
-                                                    ).clicked() {
+                                                        .min_size(egui::vec2(60.0, 22.0))
+                                                    );
+                                                    // Draw flag icon on dropdown item
+                                                    {
+                                                        let br = btn.rect;
+                                                        let flag_rect = egui::Rect::from_min_size(
+                                                            egui::pos2(br.left() + 6.0, br.center().y - 5.5),
+                                                            egui::vec2(16.0, 11.0),
+                                                        );
+                                                        draw_mini_flag(ui.painter(), flag_rect, l);
+                                                    }
+                                                    if btn.clicked() {
                                                         self.switch_lang(l);
                                                     }
                                                 }
@@ -616,31 +731,12 @@ impl eframe::App for IavApp {
                                     }
                                 });
                             });
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(t.api_version).size(12.0).color(c.text_secondary));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let labels = ["Web GraphQL", "Android"];
-                                    let prev = self.api_index;
-                                    egui::ComboBox::from_id_salt("api_sel")
-                                        .selected_text(labels[self.api_index])
-                                        .width(120.0)
-                                        .show_ui(ui, |ui| {
-                                            for (i, l) in labels.iter().enumerate() {
-                                                ui.selectable_value(&mut self.api_index, i, *l);
-                                            }
-                                        });
-                                    if self.api_index != prev {
-                                        self.config.set_api_version(if self.api_index == 0 { ApiVersion::Web } else { ApiVersion::Android });
-                                        self.config.save();
-                                    }
-                                });
-                            });
+
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(t.data_format).size(12.0).color(c.text_secondary));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let fmt_labels = ["user|pass|...", "user:pass|..."];
+                                    let fmt_labels = ["UID|PASS|...", "UID:PASS|..."];
                                     let prev_fmt = self.format_index;
                                     egui::ComboBox::from_id_salt("fmt_sel")
                                         .selected_text(fmt_labels[self.format_index])
@@ -810,42 +906,27 @@ impl eframe::App for IavApp {
 
                                 ui.add_space(4.0);
 
-                                // Buy IG with Instagram icon
-                                let ig_btn = ui.add(
-                                    egui::Button::new(egui::RichText::new(format!("     {}", t.buy_ig)).size(11.0).color(egui::Color32::WHITE).strong())
-                                        .fill(egui::Color32::from_rgb(225, 48, 108))
+                                // Buy FB with Facebook icon
+                                let fb_buy_btn = ui.add(
+                                    egui::Button::new(egui::RichText::new(format!("     {}", t.buy_fb)).size(11.0).color(egui::Color32::WHITE).strong())
+                                        .fill(egui::Color32::from_rgb(24, 119, 242))
                                         .corner_radius(egui::CornerRadius::same(6))
                                         .min_size(egui::vec2(0.0, 28.0))
                                 );
-                                // Draw Instagram camera icon
+                                // Draw Facebook 'f' icon
                                 {
-                                    let r = ig_btn.rect;
-                                    let p = ui.painter();
+                                    let r = fb_buy_btn.rect;
                                     let cx = r.left() + 18.0;
                                     let cy = r.center().y;
-                                    let col = egui::Color32::WHITE;
-                                    // Rounded square outline
-                                    let half = 5.5;
-                                    let tl = egui::pos2(cx - half, cy - half);
-                                    let br = egui::pos2(cx + half, cy + half);
-                                    let sq = egui::Rect::from_min_max(tl, br);
-                                    p.rect_filled(sq, 2.5, egui::Color32::TRANSPARENT);
-                                    // Square border
-                                    let pts = [
-                                        [egui::pos2(tl.x + 2.0, tl.y), egui::pos2(br.x - 2.0, tl.y)],
-                                        [egui::pos2(br.x, tl.y + 2.0), egui::pos2(br.x, br.y - 2.0)],
-                                        [egui::pos2(br.x - 2.0, br.y), egui::pos2(tl.x + 2.0, br.y)],
-                                        [egui::pos2(tl.x, br.y - 2.0), egui::pos2(tl.x, tl.y + 2.0)],
-                                    ];
-                                    for seg in &pts {
-                                        p.line_segment(*seg, egui::Stroke::new(1.2, col));
-                                    }
-                                    // Lens circle
-                                    p.circle_stroke(egui::pos2(cx, cy), 3.0, egui::Stroke::new(1.2, col));
-                                    // Flash dot
-                                    p.circle_filled(egui::pos2(cx + 3.5, cy - 3.5), 1.0, col);
+                                    ui.painter().text(
+                                        egui::pos2(cx, cy),
+                                        egui::Align2::CENTER_CENTER,
+                                        "f",
+                                        egui::FontId::proportional(14.0),
+                                        egui::Color32::WHITE,
+                                    );
                                 }
-                                if ig_btn.clicked() {
+                                if fb_buy_btn.clicked() {
                                     let _ = open::that("https://t.me/Hoanganhdev");
                                 }
                             });

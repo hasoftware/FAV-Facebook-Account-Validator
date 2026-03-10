@@ -108,31 +108,32 @@ impl ThemeColors {
 
     fn light() -> Self {
         Self {
-            bg_base: egui::Color32::from_rgb(243, 244, 246),
-            bg_surface: egui::Color32::from_rgb(255, 255, 255),
-            bg_elevated: egui::Color32::from_rgb(249, 250, 251),
-            bg_input: egui::Color32::from_rgb(229, 231, 235),
-            bg_stat_box: egui::Color32::from_rgb(243, 244, 246),
+            // Warm Sand — soft cream tones, premium & readable
+            bg_base: egui::Color32::from_rgb(242, 240, 236),       // warm sand base
+            bg_surface: egui::Color32::from_rgb(252, 251, 248),    // cream white
+            bg_elevated: egui::Color32::from_rgb(247, 245, 241),   // warm elevated
+            bg_input: egui::Color32::from_rgb(235, 232, 226),      // sand input
+            bg_stat_box: egui::Color32::from_rgb(238, 236, 230),   // warm stat box
 
-            text_primary: egui::Color32::from_rgb(17, 24, 39),
-            text_secondary: egui::Color32::from_rgb(75, 85, 99),
-            text_muted: egui::Color32::from_rgb(156, 163, 175),
+            text_primary: egui::Color32::from_rgb(28, 25, 23),     // warm dark brown
+            text_secondary: egui::Color32::from_rgb(87, 83, 78),   // warm grey
+            text_muted: egui::Color32::from_rgb(150, 145, 138),    // soft muted
 
-            border_subtle: egui::Color32::from_rgb(209, 213, 219),
-            border_accent: egui::Color32::from_rgb(185, 190, 200),
+            border_subtle: egui::Color32::from_rgb(212, 208, 200), // warm border
+            border_accent: egui::Color32::from_rgb(140, 130, 115), // strong warm accent
 
             accent_green: egui::Color32::from_rgb(22, 163, 74),
             accent_red: egui::Color32::from_rgb(220, 38, 38),
             accent_orange: egui::Color32::from_rgb(234, 88, 12),
-            accent_gray: egui::Color32::from_rgb(107, 114, 128),
+            accent_gray: egui::Color32::from_rgb(100, 96, 90),     // warm gray
             accent_purple: egui::Color32::from_rgb(124, 58, 237),
             accent_pink: egui::Color32::from_rgb(219, 39, 119),
             accent_blue: egui::Color32::from_rgb(37, 99, 235),
             accent_cyan: egui::Color32::from_rgb(8, 145, 178),
 
-            btn_disabled_bg: egui::Color32::from_rgb(229, 231, 235),
-            btn_disabled_text: egui::Color32::from_rgb(156, 163, 175),
-            btn_neutral: egui::Color32::from_rgb(209, 213, 219),
+            btn_disabled_bg: egui::Color32::from_rgb(225, 222, 215),
+            btn_disabled_text: egui::Color32::from_rgb(160, 155, 148),
+            btn_neutral: egui::Color32::from_rgb(175, 170, 160),   // darker for visibility
         }
     }
 }
