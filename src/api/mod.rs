@@ -1,7 +1,5 @@
-pub mod android_api;
+pub mod fb_api;
 pub mod traits;
-pub mod web_api;
 
-pub use android_api::IgAndroidApi;
-pub use traits::{ApiVersion, IgAccountQueryApi};
-pub use web_api::IgWebApi;
+pub use fb_api::FbGraphApi;
+pub use traits::FbAccountQueryApi;
