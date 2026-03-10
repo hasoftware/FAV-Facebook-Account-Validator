@@ -1,20 +1,19 @@
-use super::status::IgApiCallStatusCode;
+use super::status::FbApiCallStatusCode;
 
-/// Result of an Instagram API query.
-/// Maps to the C# `IGApiQueryResult` / `BaseIgApiCallResult`.
+/// Result of a Facebook API query.
 #[derive(Debug, Clone)]
-pub struct IgApiQueryResult {
-    pub status_code: IgApiCallStatusCode,
+pub struct FbApiQueryResult {
+    pub status_code: FbApiCallStatusCode,
 }
 
-impl IgApiQueryResult {
-    pub fn new(status_code: IgApiCallStatusCode) -> Self {
+impl FbApiQueryResult {
+    pub fn new(status_code: FbApiCallStatusCode) -> Self {
         Self { status_code }
     }
 
     pub fn error() -> Self {
         Self {
-            status_code: IgApiCallStatusCode::Error,
+            status_code: FbApiCallStatusCode::Error,
         }
     }
 }
