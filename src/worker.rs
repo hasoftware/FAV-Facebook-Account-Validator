@@ -8,8 +8,8 @@ use std::sync::Arc;
 use regex::Regex;
 use tokio::sync::Mutex;
 
-use crate::api::{ApiVersion, IgAccountQueryApi, IgAndroidApi, IgWebApi};
-use crate::models::{IgApiCallStatusCode, ProxyInfo};
+use crate::api::{FbAccountQueryApi, FbGraphApi};
+use crate::models::{FbApiCallStatusCode, ProxyInfo};
 use crate::utils::random_item;
 
 /// Shared state between worker tasks and the GUI.
@@ -88,7 +88,6 @@ async fn get_proxy(state: &WorkerSharedState) -> Option<String> {
 }
 
 /// Extract `ds_user_id` from a cookie string using regex.
-/// Maps to the C# regex: `ds_user_id=(\d+);`
 fn extract_user_id(cookie_data: &str) -> Option<String> {
     let re = Regex::new(r"ds_user_id=(\d+);?").ok()?;
     re.captures(cookie_data)
@@ -121,15 +120,12 @@ fn extract_account_id(data: &str, format: &str) -> Option<String> {
 }
 
 /// Run a single worker task that processes items from the queue.
-/// Maps to C# `FMain.StartCheck()` logic.
 pub async fn run_worker(
     state: Arc<WorkerSharedState>,
-    api_version: ApiVersion,
     timeout_secs: u64,
     data_format: String,
 ) {
-    let web_api = IgWebApi::new();
-    let android_api = IgAndroidApi::new();
+    let fb_api = FbGraphApi::new();
 
     loop {
         // Check cancellation
@@ -155,7 +151,7 @@ pub async fn run_worker(
         let account_id = match extract_account_id(&data, &data_format) {
             Some(id) => id,
             None => {
-                append_to_file(&save_path.join("InvalidIGData.txt"), &data);
+                append_to_file(&save_path.join("InvalidFBData.txt"), &data);
                 continue;
             }
         };
@@ -163,33 +159,28 @@ pub async fn run_worker(
         // Get proxy
         let proxy_url = get_proxy(&state).await;
 
-        // Call the appropriate API
-        let result = match api_version {
-            ApiVersion::Web => web_api
-                .query_info_account(&account_id, proxy_url.as_deref(), timeout_secs)
-                .await,
-            ApiVersion::Android => android_api
-                .query_info_account(&account_id, proxy_url.as_deref(), timeout_secs)
-                .await,
-        };
+        // Call the Facebook Graph API
+        let result = fb_api
+            .query_info_account(&account_id, proxy_url.as_deref(), timeout_secs)
+            .await;
 
         match result {
             Ok(query_result) => match query_result.status_code {
-                IgApiCallStatusCode::Success => {
+                FbApiCallStatusCode::Success => {
                     state.live_count.fetch_add(1, Ordering::Relaxed);
-                    append_to_file(&save_path.join("IGLive.txt"), &data);
+                    append_to_file(&save_path.join("FBLive.txt"), &data);
                 }
-                IgApiCallStatusCode::Checkpoint => {
+                FbApiCallStatusCode::Checkpoint => {
                     state.die_count.fetch_add(1, Ordering::Relaxed);
-                    append_to_file(&save_path.join("IGDie.txt"), &data);
+                    append_to_file(&save_path.join("FBDie.txt"), &data);
                 }
-                IgApiCallStatusCode::UnknownBlockType => {
+                FbApiCallStatusCode::UnknownBlockType => {
                     state.unknown_count.fetch_add(1, Ordering::Relaxed);
-                    append_to_file(&save_path.join("Unknown_IGStatus.txt"), &data);
+                    append_to_file(&save_path.join("Unknown_FBStatus.txt"), &data);
                 }
                 _ => {
                     state.unknown_count.fetch_add(1, Ordering::Relaxed);
-                    append_to_file(&save_path.join("Unknown_IGStatus.txt"), &data);
+                    append_to_file(&save_path.join("Unknown_FBStatus.txt"), &data);
                 }
             },
             Err(_) => {
@@ -206,11 +197,9 @@ pub async fn run_worker(
 }
 
 /// Start the checking process with N concurrent workers.
-/// Maps to C# `FMain.btnstart_Click` logic.
 pub async fn start_checking(
     state: Arc<WorkerSharedState>,
     num_workers: u32,
-    api_version: ApiVersion,
     timeout_secs: u64,
     data_format: String,
 ) {
@@ -235,7 +224,7 @@ pub async fn start_checking(
     for _ in 0..num_workers {
         let state_clone = Arc::clone(&state);
         let fmt = data_format.clone();
-        let handle = tokio::spawn(run_worker(state_clone, api_version, timeout_secs, fmt));
+        let handle = tokio::spawn(run_worker(state_clone, timeout_secs, fmt));
         handles.push(handle);
     }
 
