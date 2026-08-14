@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 
@@ -149,6 +149,18 @@ impl FavApp {
                 let s = Arc::clone(&self.state);
                 self.runtime.block_on(async { *s.proxy_pool.lock().await = proxies; });
             }
+        }
+    }
+
+    /// Remove all loaded proxies: clear the in-memory pool, reset the counter,
+    /// and delete the persisted proxy list so they don't reload on restart.
+    fn clear_proxy(&mut self) {
+        self.proxy_count = 0;
+        let s = Arc::clone(&self.state);
+        self.runtime.block_on(async { s.proxy_pool.lock().await.clear(); });
+        let path = AppConfig::proxy_list_path();
+        if path.exists() {
+            std::fs::remove_file(&path).ok();
         }
     }
 
@@ -455,7 +467,9 @@ impl eframe::App for FavApp {
         let t = i18n::get(self.lang);
         let c = self.colors.clone();
 
-        if running { ctx.request_repaint(); }
+        // Refresh a few times per second while running instead of every frame —
+        // the stats still feel live but the UI thread uses far less CPU.
+        if running { ctx.request_repaint_after(Duration::from_millis(150)); }
 
         // ─────────────────────────────────────
         //  ROUNDED WINDOW BACKGROUND
@@ -712,9 +726,15 @@ impl eframe::App for FavApp {
                                 }
                             });
                             ui.add_space(6.0);
-                            if action_button(ui, &format!("📁  {}", t.result_folder), c.btn_neutral, true, &c) {
-                                self.open_result_folder();
-                            }
+                            ui.columns(2, |cols| {
+                                if action_button(&mut cols[0], &format!("📁  {}", t.result_folder), c.btn_neutral, true, &c) {
+                                    self.open_result_folder();
+                                }
+                                let can_clear = !running && self.proxy_count > 0;
+                                if action_button(&mut cols[1], &format!("🗑  {}", t.clear_proxy), c.accent_red, can_clear, &c) {
+                                    self.clear_proxy();
+                                }
+                            });
                         });
 
                         ui.add_space(8.0);

@@ -3,14 +3,20 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 
 use regex::Regex;
 use tokio::sync::Mutex;
 
 use crate::api::{FbAccountQueryApi, FbGraphApi};
+use crate::http::HttpClientPool;
 use crate::models::{FbApiCallStatusCode, ProxyInfo};
 use crate::utils::random_item;
+
+/// Compiled once and shared across all workers. Recompiling this per account was
+/// a needless CPU cost that scaled with the thread count.
+static USER_ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"ds_user_id=(\d+);?").expect("valid ds_user_id regex"));
 
 /// Shared state between worker tasks and the GUI.
 /// All fields are thread-safe (atomic or Arc<Mutex>).
@@ -63,14 +69,28 @@ impl WorkerSharedState {
     }
 }
 
-/// Append a line to a file (thread-safe via file locking).
+/// Global lock serializing all file appends across concurrent workers.
+///
+/// Without this, multiple worker threads appending to the same file race:
+/// `writeln!` issues separate write syscalls for the content and the newline,
+/// which interleave and corrupt lines (merged lines + spurious blank lines).
+static FILE_WRITE_LOCK: StdMutex<()> = StdMutex::new(());
+
+/// Append a line to a file atomically across concurrent workers.
 fn append_to_file(path: &Path, content: &str) {
+    let _guard = FILE_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
     if let Ok(mut file) = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
     {
-        let _ = writeln!(file, "{}", content);
+        // Build the whole line (including the newline) and write it in a
+        // single `write_all` call so the append cannot be split/interleaved.
+        let mut line = String::with_capacity(content.len() + 1);
+        line.push_str(content);
+        line.push('\n');
+        let _ = file.write_all(line.as_bytes());
     }
 }
 
@@ -89,8 +109,8 @@ async fn get_proxy(state: &WorkerSharedState) -> Option<String> {
 
 /// Extract `ds_user_id` from a cookie string using regex.
 fn extract_user_id(cookie_data: &str) -> Option<String> {
-    let re = Regex::new(r"ds_user_id=(\d+);?").ok()?;
-    re.captures(cookie_data)
+    USER_ID_RE
+        .captures(cookie_data)
         .and_then(|caps| caps.get(1))
         .map(|m| m.as_str().to_string())
 }
@@ -124,8 +144,13 @@ pub async fn run_worker(
     state: Arc<WorkerSharedState>,
     timeout_secs: u64,
     data_format: String,
+    pool: Arc<HttpClientPool>,
 ) {
-    let fb_api = FbGraphApi::new();
+    let fb_api = FbGraphApi::new(pool);
+
+    // The save path is fixed for the whole run; read it once instead of
+    // locking and cloning a PathBuf on every account.
+    let save_path = state.save_path.lock().await.clone();
 
     loop {
         // Check cancellation
@@ -144,8 +169,6 @@ pub async fn run_worker(
             Some(_) => continue,
             None => break, // Queue empty
         };
-
-        let save_path = state.save_path.lock().await.clone();
 
         // Extract user ID from data line
         let account_id = match extract_account_id(&data, &data_format) {
@@ -219,12 +242,23 @@ pub async fn start_checking(
         *save_path = result_dir;
     }
 
+    // Build one shared HTTP client pool for all workers so clients/connections
+    // are reused instead of rebuilt per request.
+    let pool = match HttpClientPool::new(timeout_secs) {
+        Ok(p) => Arc::new(p),
+        Err(_) => {
+            state.is_running.store(false, Ordering::Relaxed);
+            return;
+        }
+    };
+
     // Spawn N worker tasks
     let mut handles = Vec::new();
     for _ in 0..num_workers {
         let state_clone = Arc::clone(&state);
         let fmt = data_format.clone();
-        let handle = tokio::spawn(run_worker(state_clone, timeout_secs, fmt));
+        let pool_clone = Arc::clone(&pool);
+        let handle = tokio::spawn(run_worker(state_clone, timeout_secs, fmt, pool_clone));
         handles.push(handle);
     }
 
